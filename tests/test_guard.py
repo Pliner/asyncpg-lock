@@ -120,9 +120,9 @@ class ExecutionTracker:
 
 @pytest.fixture
 async def proxy(
-    pg_14: pytest_pg.PG, unused_port: Callable[[], int], tcp_proxy: Callable[[int, int], Awaitable[TcpProxy]]
+    pg_14: pytest_pg.PG, unused_port: Callable[[], int], tcp_proxy: Callable[[int, str, int], Awaitable[TcpProxy]]
 ) -> TcpProxy:
-    return await tcp_proxy(unused_port(), pg_14.port)
+    return await tcp_proxy(unused_port(), pg_14.host, pg_14.port)
 
 
 class PgConnector:
@@ -140,9 +140,10 @@ class PgConnector:
 def connector(proxy: TcpProxy, pg_14: pytest_pg.PG) -> PgConnector:
     return PgConnector(
         asyncpg_lock.connect_func(
-            host=pg_14.host,
+            host=proxy.src_host,
             port=proxy.src_port,
             user=pg_14.user,
+            password=pg_14.password,
             database=pg_14.database,
         )
     )
@@ -254,7 +255,7 @@ async def test_release_silently_dead_connection(guard: asyncpg_lock.AdvisoryLock
 async def test_stop_on_silently_dead_connection(
     guard: asyncpg_lock.AdvisoryLockGuard, proxy: TcpProxy, pg_14: pytest_pg.PG
 ) -> None:
-    holder = await asyncpg.connect(host=pg_14.host, port=pg_14.port, user=pg_14.user, database=pg_14.database)
+    holder = await asyncpg.connect(**dataclasses.asdict(pg_14))
     await holder.execute("SELECT pg_advisory_lock($1)", LOCK_KEY)
 
     task = asyncio.create_task(guard.run(LOCK_KEY, ExecutionTracker()))
@@ -273,7 +274,7 @@ async def test_stop_on_silently_dead_connection(
 async def test_acquire_lock_after_silent_disruption_while_waiting(
     guard: asyncpg_lock.AdvisoryLockGuard, connector: PgConnector, proxy: TcpProxy, pg_14: pytest_pg.PG
 ) -> None:
-    holder = await asyncpg.connect(host=pg_14.host, port=pg_14.port, user=pg_14.user, database=pg_14.database)
+    holder = await asyncpg.connect(**dataclasses.asdict(pg_14))
     await holder.execute("SELECT pg_advisory_lock($1)", LOCK_KEY)
 
     tracker = ExecutionTracker()
@@ -299,7 +300,7 @@ async def test_acquire_lock_after_silent_disruption_while_waiting(
 async def test_log_failed_lock_acquisition_attempt(
     guard: asyncpg_lock.AdvisoryLockGuard, proxy: TcpProxy, pg_14: pytest_pg.PG, caplog: pytest.LogCaptureFixture
 ) -> None:
-    holder = await asyncpg.connect(host=pg_14.host, port=pg_14.port, user=pg_14.user, database=pg_14.database)
+    holder = await asyncpg.connect(**dataclasses.asdict(pg_14))
     await holder.execute("SELECT pg_advisory_lock($1)", LOCK_KEY)
 
     task = asyncio.create_task(guard.run(LOCK_KEY, ExecutionTracker()))
